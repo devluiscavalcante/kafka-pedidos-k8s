@@ -1,0 +1,58 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pedidos-producer
+  namespace: kafka-lab
+  labels:
+    app: pedidos-producer
+spec:
+  containers:
+    - name: producer
+      image: python:3.12-slim
+      env:
+        - name: BOOTSTRAP
+          value: kafka:9092
+        - name: TOPICO
+          value: pedidos-luis-lab
+      command: ["sh", "-ec"]
+      args:
+        - |
+          pip install --quiet --disable-pip-version-check kafka-python==2.2.20
+          exec python -u - <<'PY'
+          import json
+          import os
+          import uuid
+          from datetime import datetime, timezone
+          from kafka import KafkaProducer
+
+          topico = os.environ["TOPICO"]
+          producer = KafkaProducer(
+              bootstrap_servers=os.environ["BOOTSTRAP"],
+              acks="all",
+              value_serializer=lambda evento: json.dumps(evento).encode("utf-8")
+          )
+
+          # O terminal escreve os números dos pedidos neste canal local do Pod.
+          os.mkfifo("/tmp/pedidos")
+          print(f"Producer pronto | topico={topico}")
+          while True:
+              with open("/tmp/pedidos") as entrada:
+                  pedidos = entrada.read().split()
+
+              for pedido in pedidos:
+                  evento = {
+                      "event_id": str(uuid.uuid4()),
+                      "pedido_id": pedido,
+                      "produto": "Notebook",
+                      "quantidade": 1,
+                      "valor": 3500.00,
+                      "timestamp": datetime.now(timezone.utc).isoformat()
+                  }
+                  resultado = producer.send(topico, evento).get(timeout=15)
+                  print(f"PUBLICADO topico={topico} particao={resultado.partition} "
+                        f"offset={resultado.offset} evento={json.dumps(evento)}")
+          PY
+      readinessProbe:
+        exec:
+          command: ["test", "-p", "/tmp/pedidos"]
+        periodSeconds: 2

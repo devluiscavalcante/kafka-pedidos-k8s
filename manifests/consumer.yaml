@@ -1,0 +1,55 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pedidos-consumer
+  namespace: kafka-lab
+  labels:
+    app: pedidos-consumer
+spec:
+  containers:
+    - name: consumer
+      image: python:3.12-slim
+      env:
+        - name: BOOTSTRAP
+          value: kafka:9092
+        - name: TOPICO
+          value: pedidos-luis-lab
+        - name: GRUPO
+          value: pedidos-luis-consumer
+      command: ["sh", "-ec"]
+      args:
+        - |
+          pip install --quiet --disable-pip-version-check kafka-python==2.2.20
+          exec python -u - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from kafka import KafkaConsumer
+
+          topico = os.environ["TOPICO"]
+          grupo = os.environ["GRUPO"]
+          consumer = KafkaConsumer(
+              topico,
+              bootstrap_servers=os.environ["BOOTSTRAP"],
+              group_id=grupo,
+              auto_offset_reset="earliest",
+              enable_auto_commit=False,
+              value_deserializer=json.loads
+          )
+
+          print(f"Aguardando mensagens | topico={topico} grupo={grupo}")
+          Path("/tmp/pronto").touch()
+          for mensagem in consumer:
+              evento = mensagem.value
+              print(f"RECEBIDO topico={mensagem.topic} particao={mensagem.partition} "
+                    f"offset={mensagem.offset} evento={json.dumps(evento)}")
+
+              # Só avançamos o grupo depois de registrar o pedido.
+              consumer.commit()
+              print(f"CONFIRMADO pedido={evento['pedido_id']} "
+                    f"particao={mensagem.partition} proximo_offset={mensagem.offset + 1}")
+          PY
+      readinessProbe:
+        exec:
+          command: ["test", "-f", "/tmp/pronto"]
+        periodSeconds: 2
